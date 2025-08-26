@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Motus Bébé – Trouve le prénom !</title>
+<style>
+  :root{
+    --ok:#2ecc71;       /* vert */
+    --mid:#f1c40f;      /* jaune */
+    --ko:#bfc7d0;       /* gris */
+    --bg:#0f172a;       /* ardoise */
+    --tile:#111827;     /* tuiles */
+    --accent:#3b82f6;   /* bleu */
+  }
+  body{
+    margin:0; font-family:system-ui,Segoe UI,Roboto,Inter,Arial,sans-serif;
+    background:linear-gradient(180deg,#0b1224,#0f172a 40%,#0b1224);
+    color:#e5e7eb; min-height:100svh; display:flex; align-items:center; justify-content:center;
+  }
+  .app{width:min(680px,92vw); padding:28px 20px; border-radius:24px; background:rgba(255,255,255,.04);
+       box-shadow:0 20px 50px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.05);}
+  h1{margin:0 0 6px; font-size:clamp(20px,3vw,28px);}
+  .sub{opacity:.8; margin-bottom:18px; font-size:.95rem}
+  .row{display:grid; grid-template-columns:repeat(8,1fr); gap:8px; margin:8px 0;}
+  .tile{
+    aspect-ratio:1/1; display:flex; align-items:center; justify-content:center;
+    border-radius:12px; font-weight:700; font-size:clamp(16px,4.5vw,22px);
+    background:var(--tile); color:#cbd5e1; border:1px solid rgba(255,255,255,.06);
+    text-transform:uppercase; letter-spacing:1px;
+  }
+  .tile.ok{ background:var(--ok); color:#0b1224; }
+  .tile.mid{ background:var(--mid); color:#0b1224; }
+  .tile.ko{ background:var(--ko); color:#0b1224; }
+  .panel{display:flex; gap:10px; margin-top:10px;}
+  input[type=text]{
+    flex:1; padding:14px 16px; border-radius:14px; border:1px solid rgba(255,255,255,.1);
+    background:#0b1020; color:#e5e7eb; font-size:16px; outline:none;
+  }
+  button{
+    padding:14px 16px; border-radius:14px; border:0; font-weight:700; cursor:pointer;
+    background:linear-gradient(180deg,#22c55e,#16a34a); color:#07120a;
+    box-shadow:0 8px 24px rgba(34,197,94,.35);
+  }
+  button.secondary{
+    background:linear-gradient(180deg,#60a5fa,#3b82f6); color:#071020;
+    box-shadow:0 8px 24px rgba(59,130,246,.35);
+  }
+  .meta{display:flex; justify-content:space-between; gap:12px; margin-top:8px; font-size:.95rem; opacity:.9}
+  .hint{margin-top:12px; padding:12px 14px; border-radius:12px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.08)}
+  .photo-wrap{display:none; justify-content:center; margin-top:12px;}
+  .photo{
+    width:min(320px,80%); border-radius:16px; filter:blur(8px); opacity:.95;
+    border:2px solid rgba(255,255,255,.12); box-shadow:0 12px 30px rgba(0,0,0,.35);
+  }
+  .photo-cap{font-size:.85rem; opacity:.8; text-align:center; margin-top:6px}
+  .grid{margin-top:12px}
+  .anagram{display:none; margin-top:10px; font-weight:700; letter-spacing:2px; font-size:1.05rem}
+  .end{margin-top:14px; display:none; gap:10px}
+  .credits{margin-top:18px; font-size:.8rem; opacity:.65}
+  /* Confetti canvas */
+  #confetti{position:fixed; inset:0; pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="confetti"></canvas>
+<div class="app" role="application" aria-label="Jeu Motus Bébé">
+  <h1>Motus Bébé 🎈</h1>
+  <div class="sub">Devine le prénom du bébé en <strong>10 manches</strong> maximum. Tape jusqu’à <strong>8 lettres</strong> par essai puis “Valider”.</div>
+
+  <div id="grid" class="grid" aria-live="polite"></div>
+
+  <div class="panel">
+    <input id="guess" type="text" maxlength="8" autocomplete="off" placeholder="Propose un prénom (max 8 lettres)" />
+    <button id="submit">Valider</button>
+    <button id="giveup" class="secondary" title="Révéler la réponse">Abandon</button>
+  </div>
+
+  <div class="meta">
+    <div>Manche : <span id="round">1</span> / 10</div>
+    <div>Essais restants : <span id="left">10</span></div>
+  </div>
+
+  <div id="hintBox" class="hint" style="display:none;"></div>
+
+  <!-- Rang 8 : photo floutée de Yannick Noah -->
+  <div id="photoWrap" class="photo-wrap">
+    <div>
+      <img id="photo" class="photo" alt="Indice visuel (flouté) : Yannick Noah" />
+      <div class="photo-cap">Indice visuel (flouté)</div>
+    </div>
+  </div>
+
+  <!-- Rang 9 : lettres mélangées -->
+  <div id="anagram" class="anagram"></div>
+
+  <div id="end" class="end">
+    <button id="retry" class="secondary">Rejouer</button>
+  </div>
+
+  <div class="credits">
+    Image indice : « Yannick Noah 2011 » par Georges Biard, sous licence CC BY-SA 3.0 via Wikimedia Commons. Source affichée au rang 8. :contentReference[oaicite:0]{index=0}
+  </div>
+</div>
+
+<script>
+(function(){
+  // Réglages du jeu
+  const SECRET = "NOAH";         // le prénom à trouver
+  const MAX_ROUNDS = 10;
+  const MAX_LEN = 8;             // "8 lettres de base"
+  const HINT_LEN_ROUND = 6;      // rang 6 : nombre de lettres
+  const HINT_PHOTO_ROUND = 8;    // rang 8 : photo floutée de Yannick Noah
+  const HINT_ANAGRAM_ROUND = 9;  // rang 9 : NOAH mélangé
+
+  // DOM
+  const grid = document.getElementById('grid');
+  const input = document.getElementById('guess');
+  const submit = document.getElementById('submit');
+  const giveup = document.getElementById('giveup');
+  const roundEl = document.getElementById('round');
+  const leftEl = document.getElementById('left');
+  const hintBox = document.getElementById('hintBox');
+  const photoWrap = document.getElementById('photoWrap');
+  const photo = document.getElementById('photo');
+  const anagramEl = document.getElementById('anagram');
+  const endWrap = document.getElementById('end');
+  const retryBtn = document.getElementById('retry');
+
+  // Charger l'image (Wikimedia Commons – lien direct)
+  const PHOTO_URL = "https://upload.wikimedia.org/wikipedia/commons/2/25/Yannick_Noah_2011.jpg";
+  photo.src = PHOTO_URL;
+
+  // État
+  let round = 1;
+  let finished = false;
+
+  // Helpers
+  const norm = s => s
+    .toUpperCase()
+    .normalize('NFD').replace(/\p{Diacritic}/gu,'')      // retire accents
+    .replace(/[^A-Z]/g,'');                              // lettres A-Z
+
+  const shuffle = arr => {
+    for(let i=arr.length-1;i>0;i--){
+      const j = Math.floor(Math.random()*(i+1));
+      [arr[i],arr[j]] = [arr[j],arr[i]];
+    }
+    return arr;
+  };
+
+  // Construire une ligne de tuiles (8 colonnes fixes)
+  function renderRow(guess, scores){
+    const row = document.createElement('div');
+    row.className = 'row';
+    for(let i=0;i<MAX_LEN;i++){
+      const t = document.createElement('div');
+      t.className = 'tile';
+      if(i < guess.length){
+        t.textContent = guess[i];
+        t.setAttribute('aria-label', guess[i]);
+        if(scores){
+          t.classList.remove('ok','mid','ko');
+          t.classList.add(scores[i]); // 'ok' | 'mid' | 'ko'
+        }
+      }else{
+        t.textContent = '';
+      }
+      row.appendChild(t);
+    }
+    grid.appendChild(row);
+    row.scrollIntoView({behavior:'smooth', block:'end'});
+  }
+
+  // Scoring façon Motus/Wordle
+  function scoreGuess(guess){
+    const G = guess.split('');
+    const S = SECRET.split('');
+    const scores = Array(G.length).fill('ko');
+    const taken = Array(S.length).fill(false);
+
+    // exacts
+    for(let i=0;i<G.length;i++){
+      if(i < S.length && G[i] === S[i]){
+        scores[i] = 'ok';
+        taken[i] = true;
+      }
+    }
+    // présents mal placés
+    for(let i=0;i<G.length;i++){
+      if(scores[i] === 'ok') continue;
+      for(let j=0;j<S.length;j++){
+        if(!taken[j] && G[i] === S[j]){
+          scores[i] = 'mid';
+          taken[j] = true;
+          break;
+        }
+      }
+    }
+
+    // étendre à 8 cases (les vides restent neutres)
+    while(scores.length < MAX_LEN) scores.push('ko');
+    return scores;
+  }
+
+  // Indices progressifs
+  function maybeShowHints(){
+    // Rang 6 : nombre de lettres
+    if(round === HINT_LEN_ROUND){
+      hintBox.style.display = 'block';
+      hintBox.textContent = `🧩 Indice : le prénom comporte ${SECRET.length} lettres.`;
+    }
+    // Rang 8 : photo floutée
+    if(round === HINT_PHOTO_ROUND){
+      photoWrap.style.display = 'flex';
+    }
+    // Rang 9 : anagramme des lettres
+    if(round === HINT_ANAGRAM_ROUND){
+      const letters = shuffle(SECRET.split(''));
+      anagramEl.style.display = 'block';
+      anagramEl.textContent = '🔀 Indice : ' + letters.join(' · ');
+    }
+  }
+
+  function updateMeta(){
+    roundEl.textContent = String(round);
+    leftEl.textContent = String(MAX_ROUNDS - (round-1));
+  }
+
+  // Confetti (verts & bleus)
+  const confettiCanvas = document.getElementById('confetti');
+  const ctx = confettiCanvas.getContext('2d');
+  let confettiRAF = null;
+  let particles = [];
+
+  function resizeCanvas(){
+    confettiCanvas.width = window.innerWidth;
+    confettiCanvas.height = window.innerHeight;
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  function launchConfetti(){
+    particles = [];
+    const colors = ['#22c55e','#16a34a','#60a5fa','#3b82f6'];
+    const count = 240;
+    for(let i=0;i<count;i++){
+      particles.push({
+        x: Math.random() * confettiCanvas.width,
+        y: -20,
+        vx: (Math.random() - .5) * 6,
+        vy: Math.random() * 3 + 2,
+        g: 0.12 + Math.random() * 0.14,
+        size: 6 + Math.random() * 6,
+        rot: Math.random()*Math.PI,
+        vr: (Math.random()-0.5)*0.3,
+        color: colors[Math.floor(Math.random()*colors.length)],
+        alpha: 1
+      });
+    }
+    if(confettiRAF) cancelAnimationFrame(confettiRAF);
+    tick();
+    // Stop after 4s
+    setTimeout(()=>{ if(confettiRAF){ cancelAnimationFrame(confettiRAF); confettiRAF=null; ctx.clearRect(0,0,confettiCanvas.width,confettiCanvas.height);} }, 4000);
+  }
+
+  function tick(){
+    ctx.clearRect(0,0,confettiCanvas.width,confettiCanvas.height);
+    particles.forEach(p=>{
+      p.vy += p.g;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.rot += p.vr;
+      p.alpha -= 0.004;
+      ctx.globalAlpha = Math.max(p.alpha,0);
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size/2, -p.size/2, p.size, p.size);
+      ctx.restore();
+    });
+    particles = particles.filter(p => p.alpha > 0 && p.y < confettiCanvas.height + 50);
+    confettiRAF = requestAnimationFrame(tick);
+  }
+
+  function endGame(win){
+    finished = true;
+    submit.disabled = true;
+    input.disabled = true;
+    endWrap.style.display = 'flex';
+    if(win) launchConfetti();
+  }
+
+  function onSubmit(){
+    if(finished) return;
+    let raw = input.value;
+    input.value = '';
+    raw = norm(raw).slice(0, MAX_LEN);
+    if(!raw){
+      input.focus(); return;
+    }
+    // Affiche la ligne
+    const scores = scoreGuess(raw);
+    renderRow(raw, scores);
+
+    // Victoire ?
+    if(raw === SECRET){
+      maybeShowHints(); // pour cohérence visuelle si on tombe pile sur un rang indice
+      updateMeta();
+      endGame(true);
+      hintBox.style.display='block';
+      hintBox.textContent = `🎉 Bravo ! Le prénom était bien ${SECRET}.`;
+      return;
+    }
+
+    // Manche suivante
+    round++;
+    updateMeta();
+    maybeShowHints();
+
+    // Échec au bout de 10
+    if(round > MAX_ROUNDS){
+      hintBox.style.display='block';
+      hintBox.textContent = `🙈 Raté… Le prénom était ${SECRET}.`;
+      endGame(false);
+    }
+  }
+
+  // Init
+  renderRow('', null); // ligne vide décorative initiale
+  updateMeta();
+  maybeShowHints();
+  input.focus();
+
+  // Events
+  submit.addEventListener('click', onSubmit);
+  giveup.addEventListener('click', ()=>{
+    if(finished) return;
+    renderRow(SECRET, scoreGuess(SECRET));
+    hintBox.style.display='block';
+    hintBox.textContent = `Réponse révélée : ${SECRET}`;
+    endGame(false);
+  });
+  retryBtn.addEventListener('click', ()=> window.location.reload());
+  input.addEventListener('keydown', e=>{
+    if(e.key === 'Enter') onSubmit();
+  });
+})();
+</script>
+</body>
+</html>
